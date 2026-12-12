@@ -1,0 +1,15 @@
+bin/
+obj/
+.vs/
+.idea/
+*.user
+*.suo
+*.pdb
+*.tmp
+*.log
+*.sav
+*.bak
+[Bb]ackups/
+.env*
+*.exe
+!/release/PGST-Helper.exe
