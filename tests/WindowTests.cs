@@ -28,6 +28,15 @@ static class WindowTests
             Click(button);
             window.UpdateLayout();
             if (body.Children.Count == 0) throw new Exception("Blank view");
+            if (heading.Text == "实时修改")
+            {
+                LiveTests.Run(window, () =>
+                {
+                    window.UpdateLayout();
+                    Render(window, "实时连接", capture);
+                });
+                window.UpdateLayout();
+            }
             Render(window, heading.Text, capture);
             Console.WriteLine("PASS  " + heading.Text);
             if (body.Children[0] is not DuelPanel duel) continue;

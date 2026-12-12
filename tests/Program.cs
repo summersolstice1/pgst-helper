@@ -20,6 +20,7 @@ static class Program
     [STAThread]
     static void Main(string[] args)
     {
+        if (args is ["--test-scene"]) { LiveTests.Host(); return; }
         DuelTests.Run();
         Console.WriteLine("PASS  7 duel checks");
         var temp = Directory.CreateTempSubdirectory("PgstTests-");

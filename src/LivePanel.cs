@@ -1,0 +1,225 @@
+using System.ComponentModel;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Threading;
+
+namespace Pgst;
+
+public partial class MainWindow
+{
+    readonly DispatcherTimer liveTimer = new() { Interval = TimeSpan.FromMilliseconds(150) };
+    LiveGame? live;
+    readonly Dictionary<Stat, (long Owner, int Value)> locks = [];
+    readonly Dictionary<Stat, (TextBlock Current, TextBox Input, Button Apply, Button? Lock)> controls = [];
+    readonly Dictionary<Stat, string> labels = new()
+    {
+        [Stat.Coins] = "硬币", [Stat.Self] = "我的醉酒度", [Stat.Lives] = "残机",
+        [Stat.Fam] = "梵的醉酒度", [Stat.Searches] = "探索次数", [Stat.Limit] = "我的酒量上限",
+        [Stat.Hand] = "起始手牌"
+    };
+    Dictionary<Stat, Reading> readings = [];
+    readonly TextBlock liveInfo = Label("", Gold, 13);
+    readonly TextBlock liveResult = Label("", Mint, 13);
+    readonly HashSet<int> keys = [];
+    bool capturing;
+
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out int pid);
+
+    bool GameInFront()
+    {
+        GetWindowThreadProcessId(GetForegroundWindow(), out var id);
+        return live != null && id == live.Pid;
+    }
+
+    void LiveKeys(bool enable)
+    {
+        if (capturing == enable) return;
+        capturing = enable;
+        var handle = new WindowInteropHelper(this).Handle;
+        if (!enable)
+        {
+            foreach (var key in keys) UnregisterHotKey(handle, 100 + key);
+            keys.Clear();
+            return;
+        }
+        foreach (var key in new[] {1, 2, 3, 4, 5, 6, 10})
+        {
+            if (RegisterHotKey(handle, 100 + key, 0x4000, (uint)(0x6f + key))) keys.Add(key);
+            else liveResult.Text = $"F{key} 已被占用，请使用窗口按钮。";
+        }
+    }
+
+    void ShowLive()
+    {
+        Tip("实验功能，尚未在真实对局验证。游戏可能自动保存更改。请先备份进度。", Gold);
+        var connect = ActionButton(live == null ? "连接游戏" : "断开连接", () =>
+        {
+            if (live != null) { DisconnectLive("已断开，所有锁定已停止。"); return; }
+            if (!Confirm("实时修改可能被游戏自动保存。断开连接不会撤销已写入的值。\n\n确认已备份进度并连接游戏？")) return;
+            RunLive(() => Attach(LiveGame.Connect()));
+        }, live == null);
+        if (liveInfo.Parent is Panel parent) parent.Children.Remove(liveInfo);
+        if (liveResult.Parent is Panel previous) previous.Children.Remove(liveResult);
+        Add(Card(Pair(liveInfo, connect), 11));
+        controls.Clear();
+        foreach (var (stat, label) in labels)
+        {
+            var input = new TextBox { Width = 82, MaxLength = 6, Margin = new Thickness(8,0,8,0) };
+            System.Windows.Automation.AutomationProperties.SetName(input, label);
+            var value = Label("—", Gold, 13);
+            var apply = ActionButton("修改", () => RunLive(() => ApplyLive(stat, false)));
+            Button? toggle = stat == Stat.Hand ? null : ActionButton("锁定", () => RunLive(() => ApplyLive(stat, true)));
+            var row = Row(input, apply);
+            if (toggle != null)
+            {
+                toggle.Margin = new Thickness(8,0,0,0);
+                toggle.Width = 84;
+                row.Children.Add(toggle);
+            }
+            else row.Children.Add(new Border { Width = 92, Child = Label("  开局生效", Dim, 12) });
+            controls.Add(stat, (value, input, apply, toggle));
+            var title = Label(stat == Stat.Hand ? label : $"F{(int)stat+1}    {label}", White, 14, true);
+            title.Width = 152;
+            var card = Card(Pair(Row(title, value), row), 9);
+            card.Margin = new Thickness(0,0,0,6);
+            Add(card);
+        }
+        Add(Pair(liveResult, ActionButton("F10  解除全部锁定", UnlockAll)));
+        Tip("游戏前台快捷键    F1 硬币锁至 999999   ·   F2 清零锁定   ·   F3 残机补满锁定\nF4 梵 +5   ·   F5 探索补满锁定   ·   F6 上限 +10。再次按锁定键可解锁。");
+        DrawLive();
+    }
+
+    internal void Attach(LiveGame session)
+    {
+        live = session;
+        liveResult.Text = "已连接。左侧为读数，右侧输入目标值。";
+        liveTimer.Start();
+        if (page == 6) Navigate(6);
+        TickLive();
+    }
+
+    void DisconnectLive(string notice)
+    {
+        liveTimer.Stop();
+        LiveKeys(false);
+        locks.Clear();
+        readings.Clear();
+        live?.Dispose();
+        live = null;
+        liveResult.Text = notice;
+        UpdateRunning();
+        if (page == 6) Navigate(6);
+    }
+
+    void RunLive(Action action)
+    {
+        try { action(); }
+        catch (ArgumentException ex) { liveResult.Text = ex.Message; }
+        catch (Exception ex) when (ex is IOException or Win32Exception or UnauthorizedAccessException or InvalidOperationException)
+        {
+            DisconnectLive(ex.Message);
+        }
+    }
+
+    internal void TickLive() => RunLive(() =>
+    {
+        if (live == null) return;
+        if (live.Exited) { DisconnectLive("游戏已退出，所有锁定已停止。"); return; }
+        LiveKeys(GameInFront());
+        readings = live.Poll();
+        foreach (var (stat, target) in locks.ToArray())
+        {
+            if (!readings.TryGetValue(stat, out var current) || current.Owner != target.Owner ||
+                target.Value < current.Min || target.Value > current.Max)
+            {
+                locks.Remove(stat);
+                liveResult.Text = $"{labels[stat]} 的对象或范围已变化，已解锁。";
+                continue;
+            }
+            if (target.Value != current.Value)
+            {
+                live.Change(stat, current.Owner, target.Value);
+                readings[stat] = current with { Value = target.Value };
+            }
+        }
+        UpdateRunning();
+        if (page == 6) DrawLive();
+    });
+
+    void DrawLive()
+    {
+        liveInfo.Text = live == null ? "未连接  ·  启动游戏后点击连接" : readings.Count == 0
+            ? "已连接，等待可识别的游戏场景"
+            : $"进程 {live.Pid}    ·    等级 {live.Level}    ·    经验 {live.XP}    ·    锁定 {locks.Count} 项";
+        foreach (var (stat, c) in controls)
+        {
+            bool ready = readings.TryGetValue(stat, out var value);
+            bool locked = locks.ContainsKey(stat);
+            c.Current.Text = !ready ? "当前不可用" : stat switch
+            {
+                Stat.Self or Stat.Fam => $"{value.Value}   /   {value.Max + 1} 出局",
+                Stat.Lives or Stat.Searches => $"{value.Value}   /   {value.Max}",
+                _ => value.Value.ToString()
+            };
+            c.Input.IsEnabled = c.Apply.IsEnabled = ready && !locked;
+            if (ready && c.Input.Text == "" && !c.Input.IsKeyboardFocused)
+                c.Input.Text = value.Value.ToString();
+            c.Input.ToolTip = ready ? $"允许输入 {value.Min} ～ {value.Max}" : "等待进入相应场景";
+            if (c.Lock == null) continue;
+            c.Lock.IsEnabled = ready;
+            c.Lock.Content = locked ? "解锁" : "锁定";
+            c.Lock.Foreground = locked ? ActiveLock : IdleLock;
+        }
+    }
+
+    void ApplyLive(Stat stat, bool toggle, int? preset = null)
+    {
+        if (live == null || !readings.TryGetValue(stat, out var value)) return;
+        if (toggle && locks.Remove(stat))
+        {
+            liveResult.Text = $"{labels[stat]} 已解锁。";
+        }
+        else
+        {
+            int target = preset.GetValueOrDefault();
+            if (!preset.HasValue && !int.TryParse(controls[stat].Input.Text, out target))
+                throw new ArgumentException("请输入整数。");
+            live.Change(stat, value.Owner, target);
+            if (toggle) locks[stat] = (value.Owner, target);
+            else locks.Remove(stat);
+            if (controls.TryGetValue(stat, out var c)) c.Input.Text = target.ToString();
+            liveResult.Text = $"{labels[stat]} 已{(toggle ? "锁定" : "回读确认")}  {target}";
+        }
+        TickLive();
+    }
+
+    internal void LiveKey(int key)
+    {
+        if (key == 10) { UnlockAll(); return; }
+        var stat = (Stat)(key - 1);
+        if (!readings.TryGetValue(stat, out var now)) return;
+        int target = stat switch
+        {
+            Stat.Self => 0, Stat.Fam => Math.Min(now.Max, now.Value + 5),
+            Stat.Limit => Math.Min(now.Max, now.Value + 10), _ => now.Max
+        };
+        RunLive(() => ApplyLive(stat, key is 1 or 2 or 3 or 5, target));
+    }
+
+    void UnlockAll()
+    {
+        locks.Clear();
+        UpdateRunning();
+        liveResult.Text = "全部锁定已解除，当前数值保留。";
+        if (page == 6) DrawLive();
+    }
+
+    static readonly SolidColorBrush ActiveLock = ColorOf(Mint);
+    static readonly SolidColorBrush IdleLock = ColorOf(White);
+    static readonly SolidColorBrush GameOpen = ColorOf(Gold);
+}

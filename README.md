@@ -2,7 +2,9 @@
 
 **仅供娱乐。** 这是为《酒鬼女神的酒诡》（PUKEY GODDESS SHOT TRICK）制作的非官方单机助手。可以在剧情分支前备份进度，探索时查找黑兔和灵魂，对局中比较三杯酒的胜负概率。
 
-**[下载 Windows x64 版 · v1.0.0](https://github.com/summersolstice1/pgst-helper/raw/refs/heads/main/release/PGST-Helper.exe)**　·　[使用说明](docs/使用说明.md)　·　[游戏商店页](https://store.steampowered.com/app/4150720/)
+**[下载 Windows x64 稳定版 · v1.0.0](https://github.com/summersolstice1/pgst-helper/releases/download/v1.0.0/PGST-Helper.exe)**　·　[发布记录](https://github.com/summersolstice1/pgst-helper/releases)　·　[使用说明](docs/使用说明.md)　·　[游戏商店页](https://store.steampowered.com/app/4150720/)
+
+源码包含 [v2.0 实时修改预览版](docs/实时修改.md)。下方截图及下载链接对应 v1.0.0 存档版。实时功能仅通过独立模拟进程测试，尚未在真实游戏中验证。
 
 ![数据总览，查看剧情阶段、硬币、醉酒度上限和剩余探索次数](docs/screenshots/overview.png)
 

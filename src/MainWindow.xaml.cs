@@ -16,7 +16,7 @@ public partial class MainWindow : Window
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(2) };
     Window? mini;
     int page;
-    readonly string[] titles = ["数据总览", "数值修改", "对局辅助", "探索透视", "收集进度", "存档管理"];
+    readonly string[] titles = ["数据总览", "存档修改", "对局辅助", "探索透视", "收集进度", "存档管理", "实时修改"];
     const string Gold = "#F2C181", Pink = "#FF88A9", Dim = "#B9ADC5", White = "#F5EFF6", Mint = "#7CDFC1";
     const string SyncTip = "请先退出游戏并等待 Steam 云同步完成。若发生冲突，请核对本地与云端的存档时间。";
 
@@ -26,12 +26,12 @@ public partial class MainWindow : Window
         InitializeComponent();
         this.store = store;
         Height = Math.Min(Height, SystemParameters.WorkArea.Height);
-        string[] icons = ["\uE80F", "\uE9E9", "\uE7FC", "\uE721", "\uE8F1", "\uE74E"];
+        string[] icons = ["\uE80F", "\uE9E9", "\uE7FC", "\uE721", "\uE8F1", "\uE74E", "\uE945"];
         for (int i = 0; i < titles.Length; i++)
         {
             int target = i;
             var button = ActionButton("", () => Navigate(target));
-            button.Height = 44;
+            button.Height = 39;
             button.Margin = new Thickness(0, 0, 0, 5);
             button.HorizontalContentAlignment = HorizontalAlignment.Left;
             var icon = Label(icons[i], Dim, 16);
@@ -40,6 +40,7 @@ public partial class MainWindow : Window
             button.Content = Row(icon, Label(titles[i], Dim, 15));
             Menu.Children.Add(button);
         }
+        liveTimer.Tick += (_, _) => TickLive();
         timer.Tick += (_, _) => UpdateRunning();
         Loaded += (_, _) =>
         {
@@ -113,9 +114,10 @@ public partial class MainWindow : Window
 
     void UpdateRunning()
     {
-        bool active = SaveStore.IsRunning();
-        Running.Text = active ? "●   游戏中  ·  只读" : "●   游戏未运行";
-        Running.Foreground = ColorOf(active ? Gold : Mint);
+        bool active = live != null || SaveStore.IsRunning();
+        Running.Text = live != null ? $"●   已连接  ·  {locks.Count} 项锁定"
+            : active ? "●   游戏中  ·  未连接" : "●   游戏未运行";
+        Running.Foreground = active ? GameOpen : ActiveLock;
     }
 
     void Guard(Action action)
@@ -175,6 +177,11 @@ public partial class MainWindow : Window
         }
         Scroll.ScrollToHome();
         PageBody.Children.Clear();
+        if (page == 6)
+        {
+            ShowLive();
+            return;
+        }
         if (page == 2)
         {
             if (mini == null) Add(duel);
@@ -236,7 +243,7 @@ public partial class MainWindow : Window
 
     void Edit(GameSave s)
     {
-        Tip("仅修改存档中的指定字段。等级与经验的换算关系尚未确认，暂时只读。");
+        Tip("这里修改磁盘存档。游戏进行中请使用左侧的「实时修改」。");
         foreach (var (key, rule) in s.Edits)
         {
             if (s[key] is not int value) continue;

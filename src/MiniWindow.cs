@@ -19,13 +19,17 @@ public partial class MainWindow
         if (!RegisterHotKey(handle, 1, 0x4002, 0x77))
         {
             MiniButton.Content = "对局小窗  ·  热键被占用";
-            return;
         }
         HwndSource.FromHwnd(handle).AddHook((IntPtr hwnd, int message, IntPtr w, IntPtr l, ref bool handled) =>
         {
             if (message == 0x312 && w == 1)
             {
                 ToggleMini(this, new RoutedEventArgs());
+                handled = true;
+            }
+            if (message == 0x312 && w >= 101 && w <= 110 && GameInFront())
+            {
+                LiveKey((int)w - 100);
                 handled = true;
             }
             return IntPtr.Zero;
@@ -61,6 +65,7 @@ public partial class MainWindow
         base.OnClosing(e);
         if (!DiscardEdits()) { e.Cancel = true; return; }
         timer.Stop();
+        DisconnectLive("已断开");
         mini?.Close();
     }
 }

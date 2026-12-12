@@ -16,7 +16,10 @@ public sealed class SaveStore(string file, string backups, Func<bool> running)
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PgstHelper", "Backups"),
         IsRunning);
 
-    public static string? GameVersion()
+    public static string? GameVersion() =>
+        GameExecutable() is string exe ? FileVersionInfo.GetVersionInfo(exe).FileVersion : null;
+
+    internal static string? GameExecutable()
     {
         string steam = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Valve\Steam", "SteamPath", null) as string
                        ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Steam");
@@ -34,7 +37,7 @@ public sealed class SaveStore(string file, string backups, Func<bool> running)
         {
             string exe = Path.Combine(root, "steamapps", "common", Title, Title, "Binaries", "Win64",
                                       Title + "-Win64-Shipping.exe");
-            if (File.Exists(exe)) return FileVersionInfo.GetVersionInfo(exe).FileVersion;
+            if (File.Exists(exe)) return Path.GetFullPath(exe);
         }
         return null;
     }
