@@ -63,7 +63,7 @@ dotnet run --project tests -c Release -- "D:\Saves\GameData.sav"
 
 构建输出为 `release\酒鬼女神助手.exe`。测试时将示例路径替换为第 19 版存档路径，测试程序在临时副本中执行写入和恢复。
 
-仓库内 [PGST-Helper.exe](release/PGST-Helper.exe) 的 SHA-256 校验值为
+GitHub Releases 中 [v1.0.0 稳定版 PGST-Helper.exe](https://github.com/summersolstice1/pgst-helper/releases/download/v1.0.0/PGST-Helper.exe) 的 SHA-256 校验值为
 
 ```text
 17F5E28C4DF5054EEE95E69DFEFFC72AF98267FD83D67F53BAF9230C3FBEC209
