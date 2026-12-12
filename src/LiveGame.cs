@@ -9,7 +9,8 @@ namespace Pgst;
 
 internal enum Stat { Coins, Self, Lives, Fam, Searches, Limit, Hand }
 
-internal readonly record struct Reading(long Owner, int Value, int Min, int Max);
+internal readonly record struct Reading(long Owner, int Value, int Min, int Max, int Threshold = 0);
+internal readonly record struct Cups(int Left, int Center, int Right);
 
 /// <summary>只支持本机核对过的 Win64 Shipping 构建。所有引用随场景重新获取。</summary>
 internal sealed class LiveGame(Process process, SafeProcessHandle handle, long image) : IDisposable
@@ -19,6 +20,8 @@ internal sealed class LiveGame(Process process, SafeProcessHandle handle, long i
     public bool Exited => process.HasExited;
     public int Level { get; private set; }
     public int XP { get; private set; }
+    public int Turn { get; private set; }
+    public Cups? Board { get; private set; }
 
     [DllImport("kernel32.dll", SetLastError = true)]
     static extern SafeProcessHandle OpenProcess(int access, bool inherit, int id);
@@ -111,6 +114,51 @@ internal sealed class LiveGame(Process process, SafeProcessHandle handle, long i
         return Matches(status, Ptr(image + 0x8afe7b8), 0x78c1638) ? status : 0;
     }
 
+    // 桌面和杯子可能是原生类的蓝图子类，检查继承链后才读取它们的只读属性。
+    bool IsInstance(long obj, long type)
+    {
+        if (obj == 0 || type == 0) return false;
+        var header = Read(obj, 24);
+        long actual = BitConverter.ToInt64(header, 16);
+        if (actual == 0 || (BitConverter.ToInt32(header, 8) & 0x18030) != 0) return false;
+        if (actual == type) return true;
+        int depth = Number(type + 0x38);
+        return depth >= 0 && depth <= Number(actual + 0x38) &&
+               Ptr(Ptr(actual + 0x30) + 8L * depth) == type + 0x30;
+    }
+
+    Cups? ReadBoard(long battle)
+    {
+        long board = Ptr(battle + 0x2a8);
+        if (!IsInstance(board, Ptr(image + 0x8afc518))) return null;
+        var glasses = Read(board + 0x310, 16);
+        if (BitConverter.ToInt32(glasses, 8) != 3 || BitConverter.ToInt32(glasses, 12) < 3) return null;
+        long root = Ptr(board + 0x1b8);
+        if (root == 0) return null;
+        double center = BitConverter.ToDouble(Read(root + 0x210, 8));
+        long glassType = Ptr(image + 0x8b004c0), drinkType = Ptr(image + 0x8afedd0);
+        var items = Read(BitConverter.ToInt64(glasses), 24);
+        Span<int> values = stackalloc int[3];
+        int seen = 0;
+        for (int i = 0; i < 3; i++)
+        {
+            long glass = BitConverter.ToInt64(items, 8 * i);
+            if (!IsInstance(glass, glassType)) return null;
+            long location = Ptr(glass + 0x1b8), drink = Ptr(glass + 0x2e0);
+            if (location == 0 || !IsInstance(drink, drinkType)) return null;
+            // GetGlassLeft/Center/Right 按相对桌面中心的 X 坐标判断，不能采用数组下标。
+            double x = BitConverter.ToDouble(Read(location + 0x210, 8)) - center;
+            if (!double.IsFinite(x)) return null;
+            int slot = x < -0.0001f ? 0 : x > 0.0001f ? 2 : 1;
+            if ((seen & (1 << slot)) != 0) return null;
+            seen |= 1 << slot;
+            int degree = Number(drink + 0x4c);
+            if (degree is < -9999 or > 9999) return null;
+            values[slot] = degree;
+        }
+        return new(values[0], values[1], values[2]);
+    }
+
     static int Offset(Stat stat) => stat switch
     {
         Stat.Coins => 0x238,
@@ -125,7 +173,8 @@ internal sealed class LiveGame(Process process, SafeProcessHandle handle, long i
     public Dictionary<Stat, Reading> Poll()
     {
         Dictionary<Stat, Reading> current = [];
-        Level = XP = 0;
+        Level = XP = Turn = 0;
+        Board = null;
         long engine = Ptr(image + 0x89a3348);
         if (engine == 0) return current;
         long viewport = Ptr(engine + 0xd78);
@@ -170,22 +219,29 @@ internal sealed class LiveGame(Process process, SafeProcessHandle handle, long i
         int famLimit = Number(fam + 0x12c);
         if (limit is > 0 and <= 999 && famLimit is > 0 and <= 999)
         {
-            Add(Stat.Self, player, 0, limit - 1);
-            Add(Stat.Fam, fam, 0, famLimit - 1);
-            if (current.TryGetValue(Stat.Self, out var self)) Add(Stat.Limit, player, self.Value + 1, 999);
+            // 出局线是结算条件，独立于助手的写入范围。双方越线后的读数仍需保留。
+            int self = Number(player + 0x124), opponent = Number(fam + 0x124);
+            if (self is < 0 or > 9999 || opponent is < 0 or > 9999) return current;
+            current[Stat.Self] = new(player, self, 0, limit - 1, limit);
+            current[Stat.Fam] = new(fam, opponent, 0, 9999, famLimit);
+            if (self < limit) Add(Stat.Limit, player, self + 1, 999);
+            Turn = Number(battle + 0x37c);
+            try { Board = ReadBoard(battle); }
+            catch (IOException) { Board = null; } // 换杯过程中桌面可短暂失效，不中断角色读数。
         }
         return current;
     }
 
-    public void Change(Stat stat, long owner, int target)
+    public bool Change(Stat stat, long owner, int target)
     {
         if (!Poll().TryGetValue(stat, out var now) || owner != now.Owner)
             throw new IOException("场景或角色已切换，未写入。");
         if (target < now.Min || target > now.Max)
             throw new ArgumentException($"当前可用范围为 {now.Min} 至 {now.Max}。");
-        if (target == now.Value) return;
+        if (target == now.Value) return false;
         long address = owner + Offset(stat);
         if (!WriteProcessMemory(handle, address, ref target, 4, out var n) || n != 4 || Number(address) != target)
             throw new IOException("实时写入未通过回读校验，可能已被游戏重算。");
+        return true;
     }
 }

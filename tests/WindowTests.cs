@@ -34,6 +34,10 @@ static class WindowTests
                 {
                     window.UpdateLayout();
                     Render(window, "实时连接", capture);
+                }, miniWindow =>
+                {
+                    miniWindow.UpdateLayout();
+                    Render(miniWindow, "实时小窗", capture);
                 });
                 window.UpdateLayout();
             }

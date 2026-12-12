@@ -16,16 +16,36 @@ public class DuelPanel : UserControl
     readonly TextBlock limit = Label("", Muted);
     readonly UniformGrid odds = new() { Columns = 5, Margin = new Thickness(0, 6, 0, 4) };
     readonly TextBox[] levels, drinks, revealed;
+    readonly TextBlock source = Label("未连接 · 手动模式。可在「实时修改」连接游戏。", Muted);
+    readonly Button cupMode = new() { Visibility = Visibility.Collapsed, Padding = new Thickness(8,0,8,0) };
+    readonly Button clear = new() { Content = "清除查验", Padding = new Thickness(10,0,10,0) };
+    readonly StackPanel manual = new();
+    readonly TextBlock positionHint = Label("查验后填入位置，未知留空", Muted);
+    (bool Connected, Reading Self, Reading Fam, int Turn, Cups? Board) state;
+    bool manualCups, syncing;
 
     public DuelPanel()
     {
         var form = new StackPanel();
         Content = form;
-        form.Children.Add(Label("手动录入醉意和洗牌前三杯度数，初始值为示例。", Muted));
-        levels = Fields(form, ["我的醉意", "我的上限", "梵的醉意", "梵的上限"], ["6", "10", "15", "20"]);
+        var header = new DockPanel();
+        DockPanel.SetDock(cupMode, Dock.Right);
+        header.Children.Add(cupMode);
+        header.Children.Add(source);
+        form.Children.Add(header);
+        cupMode.Click += (_, _) =>
+        {
+            manualCups = !manualCups;
+            syncing = true;
+            UpdateCups();
+            syncing = false;
+            UpdateOdds();
+        };
+        levels = Fields(form, ["我的醉意", "我的上限", "梵的醉意", "梵的上限"]);
         form.Children.Add(limit);
+        form.Children.Add(manual);
         var presets = new UniformGrid { Rows = 1, Margin = new Thickness(0, 10, 0, 0) };
-        form.Children.Add(presets);
+        manual.Children.Add(presets);
         for (int n = 0; n <= 3; n++)
         {
             var preset = Enumerable.Range(0, 3).Select(i => i < n ? "5" : "1").ToArray();
@@ -34,15 +54,13 @@ public class DuelPanel : UserControl
             button.Click += (_, _) => ApplyPreset(preset);
             presets.Children.Add(button);
         }
-        drinks = Fields(form, ["度数 A", "度数 B", "度数 C"], ["5", "5", "1"]);
-        var clear = new Button { Content = "清除查验", HorizontalAlignment = HorizontalAlignment.Right,
-            Padding = new Thickness(10, 0, 10, 0) };
+        drinks = Fields(manual, ["度数 A", "度数 B", "度数 C"]);
         var row = new DockPanel { Margin = new Thickness(0, 4, 0, 0) };
         DockPanel.SetDock(clear, Dock.Right);
         row.Children.Add(clear);
-        row.Children.Add(Label("查验后填入位置，未知留空", Muted));
+        row.Children.Add(positionHint);
         form.Children.Add(row);
-        revealed = Fields(form, Names, ["", "", ""]);
+        revealed = Fields(form, Names);
         clear.Click += (_, _) => { foreach (var input in revealed) input.Clear(); };
 
         var output = new StackPanel();
@@ -54,8 +72,15 @@ public class DuelPanel : UserControl
             Padding = new Thickness(12), CornerRadius = new CornerRadius(10), Margin = new Thickness(0, 8, 0, 8)
         });
         form.Children.Add(Label("按随机洗牌、梵随机选剩下的一杯估算。仅算双方各喝一杯，未计特殊规则。超醉计入胜，胜平负以外为继续。", Muted, 12));
-        foreach (var box in levels.Concat(drinks).Concat(revealed))
+        foreach (var box in levels.Concat(revealed))
             box.TextChanged += (_, _) => UpdateOdds();
+        foreach (var box in drinks)
+            box.TextChanged += (_, _) =>
+            {
+                if (syncing) return;
+                foreach (var input in revealed) input.Clear();
+                UpdateOdds();
+            };
         UpdateOdds();
     }
 
@@ -65,7 +90,7 @@ public class DuelPanel : UserControl
         VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 2, 0, 2)
     };
 
-    static TextBox[] Fields(StackPanel form, string[] labels, string[] values)
+    static TextBox[] Fields(StackPanel form, string[] labels)
     {
         var block = new UniformGrid { Rows = 1, Margin = new Thickness(-3, 4, -3, 4) };
         form.Children.Add(block);
@@ -74,7 +99,7 @@ public class DuelPanel : UserControl
         {
             var column = new StackPanel { Margin = new Thickness(3, 0, 3, 0) };
             column.Children.Add(Label(labels[i], Muted));
-            var input = new TextBox { Text = values[i], TextAlignment = TextAlignment.Center, MaxLength = 6 };
+            var input = new TextBox { TextAlignment = TextAlignment.Center, MaxLength = 6 };
             input.GotKeyboardFocus += (_, _) => input.SelectAll();
             System.Windows.Automation.AutomationProperties.SetName(input, labels[i]);
             column.Children.Add(input);
@@ -82,6 +107,55 @@ public class DuelPanel : UserControl
             fields[i] = input;
         }
         return fields;
+    }
+
+    internal void Sync(bool connected, Reading self, Reading fam, int turn, Cups? board)
+    {
+        var next = (connected, self, fam, turn, board);
+        if (state == next) return;
+        bool reset = state.Connected != connected || state.Turn != turn ||
+                     state.Self.Owner != self.Owner || state.Fam.Owner != fam.Owner;
+        bool refreshCups = reset || state.Board != board;
+        state = next;
+        syncing = true;
+        int[] data = [self.Value, self.Threshold, fam.Value, fam.Threshold];
+        for (int i = 0; i < levels.Length; i++)
+        {
+            levels[i].IsReadOnly = connected;
+            levels[i].Text = self.Owner != 0 && fam.Owner != 0 ? data[i].ToString() : "";
+        }
+        if (refreshCups)
+        {
+            manualCups = false;
+            UpdateCups();
+        }
+        syncing = false;
+        UpdateOdds();
+    }
+
+    void UpdateCups()
+    {
+        bool waiting = state.Connected && (state.Self.Owner == 0 || state.Fam.Owner == 0);
+        bool auto = state.Board.HasValue && !manualCups;
+        source.Text = !state.Connected ? "未连接 · 手动模式。可在「实时修改」连接游戏。"
+            : waiting ? "已连接 · 等待对局"
+            : auto ? "实时同步 · 左中右基础度数（实验）" : "双方实时同步 · 酒杯手动输入";
+        cupMode.Visibility = state.Board.HasValue ? Visibility.Visible : Visibility.Collapsed;
+        cupMode.Content = auto ? "手动校正" : "恢复自动";
+        manual.Visibility = clear.Visibility = auto || waiting ? Visibility.Collapsed : Visibility.Visible;
+        positionHint.Text = auto ? "按桌面位置显示基础度数，特殊效果请手动校正"
+            : waiting ? "等待酒杯数据" : "查验后填入位置，未知留空";
+        foreach (var box in drinks.Concat(revealed))
+        {
+            box.IsReadOnly = auto || waiting;
+            box.Clear();
+        }
+        if (state.Board is Cups cups)
+        {
+            int[] values = [cups.Left, cups.Center, cups.Right];
+            for (int i = 0; i < 3; i++)
+                drinks[i].Text = revealed[i].Text = values[i].ToString();
+        }
     }
 
     void ApplyPreset(string[] preset)
@@ -95,17 +169,26 @@ public class DuelPanel : UserControl
 
     void UpdateOdds()
     {
+        if (syncing) return;
         odds.Children.Clear();
         limit.Text = tips.Text = "";
         suggestion.Foreground = Pink;
-        suggestion.Text = "醉意须为非负整数，且低于各自上限";
+        suggestion.Text = state.Connected ? "等待对局数据" : "请填写双方醉酒度和上限";
         var data = new int[4];
         for (int i = 0; i < data.Length; i++)
             if (!int.TryParse(levels[i].Text, out data[i]) || data[i] < 0) return;
+        if (data[1] == 0 || data[3] == 0) return;
         int myRoom = data[1] - data[0], famRoom = data[3] - data[2];
-        if (myRoom <= 0 || famRoom <= 0) return;
+        if (myRoom <= 0 || famRoom <= 0)
+        {
+            suggestion.Text = myRoom <= 0 && famRoom <= 0 ? "双方均已达到出局线"
+                : myRoom <= 0 ? "我方已达到出局线"
+                : famRoom <= -10 ? "梵已达到超醉门槛" : "梵已达到出局线";
+            tips.Text = "停止推荐选杯，实际结果以游戏结算为准。";
+            return;
+        }
         limit.Text = $"我再喝 {myRoom} 出局 · 梵再喝 {famRoom} 出局，{famRoom + 10} 超醉";
-        suggestion.Text = "请用整数填写三杯度数和已查验的杯子";
+        suggestion.Text = "请选择组合或填写三杯度数";
         var values = new int[3];
         var known = new int?[3];
         for (int i = 0; i < 3; i++)
@@ -139,7 +222,7 @@ public class DuelPanel : UserControl
         }
         suggestion.Foreground = unsafeAll ? Pink : Gold;
         tips.Text = unsafeAll ? "若有「碎杯破局」，可跳过本回合饮酒。"
-            : best.Losses + best.Draws > 0 || (picks.Length == 3 && values.Distinct().Count() > 1)
+            : known.Contains(null) && (best.Losses + best.Draws > 0 || (picks.Length == 3 && values.Distinct().Count() > 1))
                 ? "若有「查验」，先看一杯，再填入对应位置。"
             : best.BonusWins == best.Total ? "可触发超醉硬币奖励，无需再提升度数。"
             : best.Wins == best.Total ? "这杯可以稳胜。若想冲超醉，考虑用「恶魔的祝福」提升留给梵的度数。"

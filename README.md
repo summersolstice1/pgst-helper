@@ -4,7 +4,7 @@
 
 **[下载 Windows x64 稳定版 · v1.0.0](https://github.com/summersolstice1/pgst-helper/releases/download/v1.0.0/PGST-Helper.exe)**　·　[发布记录](https://github.com/summersolstice1/pgst-helper/releases)　·　[使用说明](docs/使用说明.md)　·　[游戏商店页](https://store.steampowered.com/app/4150720/)
 
-源码包含 [v2.0 实时修改预览版](docs/实时修改.md)。下方截图及下载链接对应 v1.0.0 存档版。实时功能仅通过独立模拟进程测试，尚未在真实游戏中验证。
+源码包含 [v2.0.1 实时修改预览版](docs/实时修改.md)。下方截图及下载链接对应 v1.0.0 存档版。实时功能仅通过独立模拟进程测试，尚未在真实游戏中验证。
 
 ![数据总览，查看剧情阶段、硬币、醉酒度上限和剩余探索次数](docs/screenshots/overview.png)
 

@@ -90,7 +90,7 @@ public partial class MainWindow
             Add(card);
         }
         Add(Pair(liveResult, ActionButton("F10  解除全部锁定", UnlockAll)));
-        Tip("游戏前台快捷键    F1 硬币锁至 999999   ·   F2 清零锁定   ·   F3 残机补满锁定\nF4 梵 +5   ·   F5 探索补满锁定   ·   F6 上限 +10。再次按锁定键可解锁。");
+        Tip("F1 硬币锁至 999999   ·   F2 清零锁定   ·   F3 残机补满锁定   ·   F5 探索补满锁定\nF4 梵 +5（可超出局线，最多 9999）   ·   F6 上限 +10。F4、F6 保持已有锁定。");
         DrawLive();
     }
 
@@ -111,6 +111,7 @@ public partial class MainWindow
         readings.Clear();
         live?.Dispose();
         live = null;
+        duel.Sync(false, default, default, 0, null);
         liveResult.Text = notice;
         UpdateRunning();
         if (page == 6) Navigate(6);
@@ -131,7 +132,9 @@ public partial class MainWindow
         if (live == null) return;
         if (live.Exited) { DisconnectLive("游戏已退出，所有锁定已停止。"); return; }
         LiveKeys(GameInFront());
+        var previous = readings;
         readings = live.Poll();
+        bool changed = false;
         foreach (var (stat, target) in locks.ToArray())
         {
             if (!readings.TryGetValue(stat, out var current) || current.Owner != target.Owner ||
@@ -143,10 +146,18 @@ public partial class MainWindow
             }
             if (target.Value != current.Value)
             {
-                live.Change(stat, current.Owner, target.Value);
-                readings[stat] = current with { Value = target.Value };
+                changed |= live.Change(stat, current.Owner, target.Value);
             }
         }
+        if (changed) readings = live.Poll();
+        foreach (var (stat, field) in controls)
+        {
+            if (previous.TryGetValue(stat, out var old) &&
+                (!readings.TryGetValue(stat, out var now) || old.Owner != now.Owner))
+                field.Input.Clear();
+        }
+        duel.Sync(true, readings.GetValueOrDefault(Stat.Self), readings.GetValueOrDefault(Stat.Fam),
+            live.Turn, live.Board);
         UpdateRunning();
         if (page == 6) DrawLive();
     });
@@ -162,7 +173,9 @@ public partial class MainWindow
             bool locked = locks.ContainsKey(stat);
             c.Current.Text = !ready ? "当前不可用" : stat switch
             {
-                Stat.Self or Stat.Fam => $"{value.Value}   /   {value.Max + 1} 出局",
+                Stat.Fam when value.Value >= value.Threshold + 10 => $"{value.Value} / {value.Threshold}  超醉门槛",
+                Stat.Self or Stat.Fam when value.Value >= value.Threshold => $"{value.Value} / {value.Threshold}  已达出局线",
+                Stat.Self or Stat.Fam => $"{value.Value}   /   {value.Threshold} 出局",
                 Stat.Lives or Stat.Searches => $"{value.Value}   /   {value.Max}",
                 _ => value.Value.ToString()
             };
@@ -189,11 +202,12 @@ public partial class MainWindow
             int target = preset.GetValueOrDefault();
             if (!preset.HasValue && !int.TryParse(controls[stat].Input.Text, out target))
                 throw new ArgumentException("请输入整数。");
-            live.Change(stat, value.Owner, target);
-            if (toggle) locks[stat] = (value.Owner, target);
-            else locks.Remove(stat);
+            bool changed = live.Change(stat, value.Owner, target);
+            bool keepLocked = toggle || locks.ContainsKey(stat);
+            if (keepLocked) locks[stat] = (value.Owner, target);
             if (controls.TryGetValue(stat, out var c)) c.Input.Text = target.ToString();
-            liveResult.Text = $"{labels[stat]} 已{(toggle ? "锁定" : "回读确认")}  {target}";
+            string result = changed ? "回读确认" : "数值未变化";
+            liveResult.Text = $"{labels[stat]} {result}  {target}" + (keepLocked ? "  ·  已锁定" : "");
         }
         TickLive();
     }
@@ -202,6 +216,8 @@ public partial class MainWindow
     {
         if (key == 10) { UnlockAll(); return; }
         var stat = (Stat)(key - 1);
+        // 增量快捷键应以按键当下的读数为起点。
+        if (key is 4 or 6) TickLive();
         if (!readings.TryGetValue(stat, out var now)) return;
         int target = stat switch
         {
