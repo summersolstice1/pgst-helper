@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.IO;
-using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -8,118 +7,8 @@ using Microsoft.Win32.SafeHandles;
 
 namespace Pgst;
 
-static class LiveTests
+static partial class LiveTests
 {
-    // 独立的合成场景。没有游戏文件、Steam API 或用户进度。
-    public static void Host()
-    {
-        nint image = Marshal.AllocHGlobal(0x8c00000);
-        nint arena = Marshal.AllocHGlobal(0x20000);
-        Marshal.Copy(new byte[0x20000], 0, arena, 0x20000);
-        void Pointer(int offset, int dest) => Marshal.WriteIntPtr(arena, offset, arena + dest);
-        void Number(int offset, int value) => Marshal.WriteInt32(arena, offset, value);
-        void Obj(int offset, int cls, int vtable)
-        {
-            Marshal.WriteIntPtr(image, cls, arena + offset + 0x800);
-            Marshal.WriteIntPtr(arena, offset, image + vtable);
-            Pointer(offset + 16, offset + 0x800);
-        }
-
-        Marshal.WriteIntPtr(image, 0x89a3348, arena);
-        Pointer(0xd78, 0x1000);
-        Pointer(0x1078, 0x2000);
-        Pointer(0x1080, 0x3000);
-        Pointer(0x2228, 0x3000);
-        Pointer(0x3108, 0x4000);
-        Number(0x3110, 1);
-        Number(0x3114, 1);
-        Pointer(0x4000, 0x5800);
-        Pointer(0x4008, 0x5000);
-        Obj(0x5000, 0x8b003d0, 0x790c350);
-        Number(0x5234, 5);
-        Number(0x5238, 123);
-        Number(0x5244, 1);
-        Number(0x5248, 3);
-        Number(0x524c, 10);
-        Number(0x5250, 500);
-        Number(0x5278, 1);
-        Pointer(0x29f0, 0x6000);
-        Number(0x29f8, 2);
-        Number(0x29fc, 2);
-        Pointer(0x6000, 0x7800);
-        Pointer(0x6008, 0x7000);
-        Pointer(0x6018, 0x8800);
-        Pointer(0x6020, 0x8000);
-        Obj(0x7000, 0x8b00460, 0x790d370);
-        Pointer(0x7060, 0x9000);
-        Number(0x7074, 4);
-        Number(0x7078, 2);
-        Obj(0x8000, 0x8afffc8, 0x790c608);
-        Pointer(0x80b0, 0x9000);
-        Pointer(0x80b8, 0xa000);
-        Marshal.WriteIntPtr(arena, 0x9000, image + 0x78c29c0);
-        Marshal.WriteIntPtr(arena, 0xa000, image + 0x78c1cc8);
-        Pointer(0x9340, 0xb000);
-        Pointer(0xa340, 0xc000);
-        Obj(0xb000, 0x8afe7b8, 0x78c1638);
-        Obj(0xc000, 0x8afe7b8, 0x78c1638);
-        Pointer(0xb010, 0xc800);
-        Number(0xb124, 8);
-        Number(0xb12c, 20);
-        Number(0xc124, 12);
-        Number(0xc12c, 40);
-        Number(0x837c, 1);
-        // 桌面依次存储右、左、中杯。模拟派生类与基类指针，位置相对于桌面中心。
-        void SceneObject(int obj, int cls, int kind)
-        {
-            int type = 0xd000 + kind * 0x100;
-            Marshal.WriteIntPtr(image, cls, arena + type);
-            Pointer(obj + 16, type);
-        }
-        SceneObject(0xe000, 0x8afc518, 0);
-        Pointer(0xe010, 0xd300);
-        Number(0xd038, 1);
-        Number(0xd338, 2);
-        Pointer(0xd330, 0xd400);
-        Pointer(0xd408, 0xd030);
-        Pointer(0xe1b8, 0xe400);
-        Marshal.Copy(new double[] {100}, 0, arena + 0xe610, 1);
-        Pointer(0xe310, 0xe800);
-        Number(0xe318, 3);
-        Number(0xe31c, 4);
-        double[] positions = [120, 80, 100];
-        int[] degrees = [9, -3, 5];
-        for (int i = 0; i < 3; i++)
-        {
-            int glass = 0xf000 + 0x1000 * i;
-            Pointer(0xe800 + 8 * i, glass);
-            SceneObject(glass, 0x8b004c0, 1);
-            SceneObject(glass + 0x800, 0x8afedd0, 2);
-            Pointer(glass + 0x1b8, glass + 0x400);
-            Marshal.Copy(positions, i, arena + glass + 0x610, 1);
-            Pointer(glass + 0x2e0, glass + 0x800);
-            Number(glass + 0x84c, degrees[i]);
-        }
-        Console.WriteLine(image);
-        while (Console.ReadLine() is string command)
-        {
-            switch (command)
-            {
-                case "spend": Number(0x5238, 50); Number(0xb124, 7); Number(0x5244, 1); Number(0x7078, 1); break;
-                case "scene": Marshal.WriteIntPtr(arena, 0x80b8, 0); break;
-                case "battle": Pointer(0x80b8, 0xa000); break;
-                case "reset": Number(0xc124, 10); Number(0xb12c, 20); break;
-                case "turn": Number(0x837c, 2); break;
-                case "glasses": Pointer(0x82a8, 0xe000); break;
-                case "missing": Number(0xe318, 2); break;
-                case "overlap": Number(0xe318, 3); Marshal.Copy(new double[] {100}, 0, arena + 0xf610, 1); break;
-                case "wrong-type": Number(0x5008, 0x10); break;
-                case "exit": return;
-            }
-            Console.WriteLine("ok");
-        }
-    }
-
     static IEnumerable<T> Children<T>(DependencyObject parent)
     {
         for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
@@ -132,7 +21,31 @@ static class LiveTests
 
     public static void Run(MainWindow window, Action render, Action<Window> renderMini)
     {
-        using var host = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, "--test-scene")
+        RunLayout(window, render, renderMini, false);
+        RunLayout(window, render, renderMini, true);
+    }
+
+    public static void CheckMetadata()
+    {
+        var fixture = new MetadataFixture();
+        fixture.Add("Duplicate", 0x20100);
+        fixture.Add("Duplicate", 0x20110);
+        fixture.Add("Mixed", 0x20120, ("One", 3, 0x40), ("One", 3, 0x48),
+            ("Two", 3, 0x50), ("Three", 3, 0x50), ("Four", 3, 0x54));
+        var metadata = new GameMetadata(fixture.Stream, "Duplicate", "Mixed");
+        if (metadata.Class("Duplicate") != 0 || metadata.Field("Mixed", "One", 3) != 0 ||
+            metadata.Field("Mixed", "Two", 3) != 0 || metadata.Field("Mixed", "Three", 3) != 0 ||
+            metadata.Field("Mixed", "Four", 3) != 0x54)
+            throw new Exception("ambiguous registrations or fields");
+        try { _ = new GameLayout(fixture.Stream); throw new Exception("missing engine accepted"); }
+        catch (IOException) { }
+        Console.WriteLine("PASS  missing engine, duplicate classes, fields and overlapping offsets");
+    }
+
+    static void RunLayout(MainWindow window, Action render, Action<Window> renderMini, bool moved)
+    {
+        string mode = moved ? "moved" : "base";
+        using var host = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, "--test-scene " + mode)
         {
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true
         })!;
@@ -148,15 +61,58 @@ static class LiveTests
             Console.WriteLine("PASS  " + message);
         }
         long image = long.Parse(host.StandardOutput.ReadLine()!);
-        using var session = new LiveGame(Process.GetProcessById(host.Id),
-            new SafeProcessHandle(host.Handle, ownsHandle: false), image);
+        LiveGame Open(GameLayout layout, bool readOnly = false) => new(Process.GetProcessById(host.Id),
+            new SafeProcessHandle(host.Handle, ownsHandle: false), image, layout, readOnly);
+        var layout = new GameLayout(Metadata(moved).Stream);
+        using var session = Open(layout);
         var original = session.Poll();
         Verify(original.Count == 7 && original[Stat.Coins].Value == 123 && session.Level == 10 && session.XP == 500,
-            "separate test process, 7 readings");
-        window.Attach(session);
-        window.UpdateLayout();
+            $"{mode} layout, separate process, 7 readings");
+        Step("rebind");
+        Verify(session.Poll().Count == 0 && session.Poll().Count == 7, "engine reference rediscovered");
+        Step("swap");
+        Verify(session.Poll().Count == 4, "mismatched component owners disable duel only");
+        try { session.Change(Stat.Fam, original[Stat.Fam].Owner, 99); throw new Exception("stale write"); }
+        catch (IOException) { }
+        Step("owners");
+        Verify(session.Poll()[Stat.Fam].Value == 12 && session.Poll()[Stat.Self].Value == 8,
+            "mismatched components untouched");
         var panel = (StackPanel)window.FindName("PageBody");
         static void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if (moved)
+        {
+            void Disconnect() => Click(Children<Button>(panel).Single(b => b.Content as string == "断开连接"));
+            using var inspect = Open(layout, readOnly: true);
+            window.Attach(inspect);
+            window.UpdateLayout();
+            window.LiveKey(1);
+            Verify(Children<Button>(panel).Count(b => b.Content as string == "只读" && !b.IsEnabled) == 7 &&
+                session.Poll()[Stat.Coins].Value == 123, "read-only UI and hotkey");
+            try { inspect.Change(Stat.Coins, original[Stat.Coins].Owner, 1234); throw new Exception("read-only write"); }
+            catch (ArgumentException) { }
+            Disconnect();
+            using var limited = Open(new GameLayout(Metadata(moved, true).Stream));
+            window.Attach(limited);
+            window.UpdateLayout();
+            window.LiveKey(1);
+            window.LiveKey(4);
+            Verify(!limited.SupportsDuel && !limited.CanWrite(Stat.Coins) && limited.Poll().Count == 3 &&
+                session.Poll()[Stat.Coins].Value == 123 && session.Poll()[Stat.Fam].Value == 12,
+                "changed field type and missing duel data block only affected writes");
+            Click((Button)window.FindName("MiniButton"));
+            var manual = Application.Current.Windows.Cast<Window>().Single(w => w != window);
+            manual.UpdateLayout();
+            var fields = Children<TextBox>(manual).ToArray();
+            fields[0].Text = "6";
+            fields[4].Text = "9";
+            window.TickLive();
+            Verify(fields.All(f => !f.IsReadOnly) && fields[0].Text == "6" && fields[4].Text == "9",
+                "unsupported duel keeps manual input");
+            manual.Close();
+            Disconnect();
+        }
+        window.Attach(session);
+        window.UpdateLayout();
         Click((Button)window.FindName("MiniButton"));
         var mini = Application.Current.Windows.Cast<Window>().Single(w => w != window);
         mini.UpdateLayout();
@@ -184,6 +140,8 @@ static class LiveTests
         Click(Children<Button>(mini).Single(b => b.Content as string == "恢复自动"));
         Verify(boxes.Skip(7).Select(b => b.Text).SequenceEqual(["-3","5","9"]) && boxes[7].IsReadOnly,
             "restore live positions after manual correction");
+        Step("different-parent"); window.TickLive();
+        Verify(boxes.Skip(4).All(b => b.Text == ""), "incomparable cup coordinates clear positions");
         Step("missing"); window.TickLive();
         Verify(boxes.Skip(4).All(b => b.Text == ""), "partial board clears previous cups");
         Step("overlap"); window.TickLive();
@@ -255,6 +213,8 @@ static class LiveTests
         Verify(inputs[3].Text == "" && boxes.All(b => b.Text == "") && Shows("等待对局"), "scene clears stale inputs");
         Step("battle"); window.TickLive();
         Verify(boxes[2].Text == "55", "scene resumes");
+        Step("ambiguity");
+        Verify(!session.Poll().ContainsKey(Stat.Coins), "ambiguous progress object disabled");
         Step("wrong-type");
         Verify(!session.Poll().ContainsKey(Stat.Coins), "class default excluded");
         input.WriteLine("exit");

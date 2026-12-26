@@ -8,7 +8,7 @@
     <AssemblyName>酒鬼女神助手</AssemblyName>
     <ApplicationIcon>Cocktail.ico</ApplicationIcon>
     <RootNamespace>Pgst</RootNamespace>
-    <Version>2.0.1-preview.1</Version>
+    <Version>2.1.0</Version>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>false</SelfContained>
     <PublishSingleFile>true</PublishSingleFile>

@@ -24,8 +24,7 @@ public partial class MainWindow
     Dictionary<Stat, Reading> readings = [];
     readonly TextBlock liveInfo = Label("", Gold, 13);
     readonly TextBlock liveResult = Label("", Mint, 13);
-    readonly HashSet<int> keys = [];
-    bool capturing;
+    readonly Dictionary<int, bool> keys = [];
 
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out int pid);
@@ -38,19 +37,22 @@ public partial class MainWindow
 
     void LiveKeys(bool enable)
     {
-        if (capturing == enable) return;
-        capturing = enable;
+        // 只占用当前可写项的快捷键。冲突的按键等下次激活时再尝试。
+        bool writable = enable && live != null && readings.Keys.Any(live.CanWrite);
+        if (!writable && keys.Count == 0) return;
         var handle = new WindowInteropHelper(this).Handle;
-        if (!enable)
+        ReadOnlySpan<int> shortcuts = [1, 2, 3, 4, 5, 6, 10];
+        foreach (int key in shortcuts)
         {
-            foreach (var key in keys) UnregisterHotKey(handle, 100 + key);
-            keys.Clear();
-            return;
-        }
-        foreach (var key in new[] {1, 2, 3, 4, 5, 6, 10})
-        {
-            if (RegisterHotKey(handle, 100 + key, 0x4000, (uint)(0x6f + key))) keys.Add(key);
-            else liveResult.Text = $"F{key} 已被占用，请使用窗口按钮。";
+            var stat = (Stat)(key - 1);
+            if (!writable || (key != 10 && (!readings.ContainsKey(stat) || !live!.CanWrite(stat))))
+            {
+                if (keys.Remove(key, out bool registered) && registered) UnregisterHotKey(handle, 100 + key);
+                continue;
+            }
+            if (keys.ContainsKey(key)) continue;
+            keys[key] = RegisterHotKey(handle, 100 + key, 0x4000, (uint)(0x6f + key));
+            if (!keys[key]) liveResult.Text = $"F{key} 已被占用，请使用窗口按钮。";
         }
     }
 
@@ -97,7 +99,7 @@ public partial class MainWindow
     internal void Attach(LiveGame session)
     {
         live = session;
-        liveResult.Text = "已连接。左侧为读数，右侧输入目标值。";
+        liveResult.Text = "已连接。仅可修改已确认可写的项目。";
         liveTimer.Start();
         if (page == 6) Navigate(6);
         TickLive();
@@ -131,17 +133,16 @@ public partial class MainWindow
     {
         if (live == null) return;
         if (live.Exited) { DisconnectLive("游戏已退出，所有锁定已停止。"); return; }
-        LiveKeys(GameInFront());
         var previous = readings;
         readings = live.Poll();
         bool changed = false;
         foreach (var (stat, target) in locks.ToArray())
         {
-            if (!readings.TryGetValue(stat, out var current) || current.Owner != target.Owner ||
+            if (!readings.TryGetValue(stat, out var current) || !live.CanWrite(stat) || current.Owner != target.Owner ||
                 target.Value < current.Min || target.Value > current.Max)
             {
                 locks.Remove(stat);
-                liveResult.Text = $"{labels[stat]} 的对象或范围已变化，已解锁。";
+                liveResult.Text = $"{labels[stat]} 的对象、可写状态或范围已变化，已解锁。";
                 continue;
             }
             if (target.Value != current.Value)
@@ -150,26 +151,32 @@ public partial class MainWindow
             }
         }
         if (changed) readings = live.Poll();
+        LiveKeys(GameInFront());
         foreach (var (stat, field) in controls)
         {
             if (previous.TryGetValue(stat, out var old) &&
-                (!readings.TryGetValue(stat, out var now) || old.Owner != now.Owner))
+                (!readings.TryGetValue(stat, out var now) || old.Owner != now.Owner || !live.CanWrite(stat)))
                 field.Input.Clear();
         }
         duel.Sync(true, readings.GetValueOrDefault(Stat.Self), readings.GetValueOrDefault(Stat.Fam),
-            live.Turn, live.Board);
+            live.Turn, live.Board, live.SupportsDuel);
         UpdateRunning();
         if (page == 6) DrawLive();
     });
 
     void DrawLive()
     {
-        liveInfo.Text = live == null ? "未连接  ·  启动游戏后点击连接" : readings.Count == 0
-            ? "已连接，等待可识别的游戏场景"
-            : $"进程 {live.Pid}    ·    等级 {live.Level}    ·    经验 {live.XP}    ·    锁定 {locks.Count} 项";
+        if (live == null) liveInfo.Text = "未连接  ·  启动游戏后点击连接";
+        else
+        {
+            string progress = live.Level > 0 && live.XP >= 0 ? $"等级 {live.Level}  ·  经验 {live.XP}  ·  " : "";
+            string status = readings.Count == 0 ? "暂无可用读数" : $"{progress}锁定 {locks.Count} 项";
+            liveInfo.Text = $"{live.Compatibility}  ·  进程 {live.Pid}  ·  {status}";
+        }
         foreach (var (stat, c) in controls)
         {
             bool ready = readings.TryGetValue(stat, out var value);
+            bool writable = ready && live?.CanWrite(stat) == true;
             bool locked = locks.ContainsKey(stat);
             c.Current.Text = !ready ? "当前不可用" : stat switch
             {
@@ -179,12 +186,14 @@ public partial class MainWindow
                 Stat.Lives or Stat.Searches => $"{value.Value}   /   {value.Max}",
                 _ => value.Value.ToString()
             };
-            c.Input.IsEnabled = c.Apply.IsEnabled = ready && !locked;
-            if (ready && c.Input.Text == "" && !c.Input.IsKeyboardFocused)
+            c.Apply.Content = ready && !writable ? "只读" : "修改";
+            c.Input.IsEnabled = c.Apply.IsEnabled = writable && !locked;
+            if (writable && c.Input.Text == "" && !c.Input.IsKeyboardFocused)
                 c.Input.Text = value.Value.ToString();
-            c.Input.ToolTip = ready ? $"允许输入 {value.Min} ～ {value.Max}" : "等待进入相应场景";
+            c.Current.ToolTip = c.Input.ToolTip = writable ? $"允许输入 {value.Min} ～ {value.Max}"
+                : ready ? "当前版本仅支持读取此项" : "当前场景或版本未提供可确认的读数";
             if (c.Lock == null) continue;
-            c.Lock.IsEnabled = ready;
+            c.Lock.IsEnabled = writable;
             c.Lock.Content = locked ? "解锁" : "锁定";
             c.Lock.Foreground = locked ? ActiveLock : IdleLock;
         }
@@ -192,7 +201,7 @@ public partial class MainWindow
 
     void ApplyLive(Stat stat, bool toggle, int? preset = null)
     {
-        if (live == null || !readings.TryGetValue(stat, out var value)) return;
+        if (live == null || !readings.TryGetValue(stat, out var value) || !live.CanWrite(stat)) return;
         if (toggle && locks.Remove(stat))
         {
             liveResult.Text = $"{labels[stat]} 已解锁。";
@@ -218,7 +227,7 @@ public partial class MainWindow
         var stat = (Stat)(key - 1);
         // 增量快捷键应以按键当下的读数为起点。
         if (key is 4 or 6) TickLive();
-        if (!readings.TryGetValue(stat, out var now)) return;
+        if (live == null || !readings.TryGetValue(stat, out var now) || !live.CanWrite(stat)) return;
         int target = stat switch
         {
             Stat.Self => 0, Stat.Fam => Math.Min(now.Max, now.Value + 5),

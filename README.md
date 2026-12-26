@@ -4,18 +4,18 @@
 
 **[下载 Windows x64 稳定版 · v1.0.0](https://github.com/summersolstice1/pgst-helper/releases/download/v1.0.0/PGST-Helper.exe)**　·　[发布记录](https://github.com/summersolstice1/pgst-helper/releases)　·　[使用说明](docs/使用说明.md)　·　[游戏商店页](https://store.steampowered.com/app/4150720/)
 
-源码包含 [v2.0.1 实时修改预览版](docs/实时修改.md)。下方截图及下载链接对应 v1.0.0 存档版。实时功能仅通过独立模拟进程测试，尚未在真实游戏中验证。
+当前源码为 **v2.1.0 通用版**，含[实时修改、锁定与对局小窗](docs/实时修改.md)。上方下载链接和下方截图仍对应 v1.0.0 存档版。通用版可在本地单独构建。
 
 ![数据总览，查看剧情阶段、硬币、醉酒度上限和剩余探索次数](docs/screenshots/overview.png)
 
 ## 开始使用
 
 1. 在 Windows x64 上安装 [.NET 8 桌面运行时](https://dotnet.microsoft.com/zh-cn/download/dotnet/8.0)，选择 **.NET Desktop Runtime** 的 x64 版本。
-2. 双击 `PGST-Helper.exe`，核对自动读取的存档时间和角色数据。首次使用建议在“存档管理”创建一份命名快照。
+2. 打开助手，核对自动读取的存档时间和角色数据。首次使用建议在“存档管理”创建一份命名快照。
 3. 修改或恢复前请退出游戏，等待 Steam 云同步完成，再点“重新读取”。确认写入前，助手会备份当前进度。
 4. 对局时按 **Ctrl + F8** 切换置顶小窗。若快捷键被占用，也可点击右上角的“对局小窗”。
 
-适配基线为游戏 **1.0.1.3088** 和 **第 19 版存档**。本项目只读写本地进度文件，不修改游戏安装文件。版本不匹配、游戏仍在运行或磁盘存档内容已变化时，助手会阻止覆盖。
+通用版按游戏的类和属性识别实时字段，按存档结构识别可编辑项。版本号变化时会重新判断可用功能。游戏更新后请先核对读数。助手不修改游戏安装文件，实时更改可能被游戏自动保存。
 
 ## 界面预览
 
@@ -49,7 +49,8 @@
 ## 存档与兼容性
 
 - 备份保存在 `%LOCALAPPDATA%\PgstHelper\Backups`。请保留备份的原文件名，恢复时会校验 SHA-256。
-- 等级和经验只读。已在存档副本上验证六项数值的写入和恢复，尚未逐项验证游戏内效果。游戏可能在升级或结算时重算部分属性。
+- 等级和经验只读。使用第 19 版存档副本和模拟的第 27 版存档验证了六项修改与恢复。存档版本或 UE 小版本不同的快照不能整档恢复。
+- 已在游戏 1.0.2.3104 的程序文件上识别七项实时属性和读杯字段。实时读写仅通过两套布局的独立模拟进程测试，未在真实游戏中连接或修改。引擎布局、字段含义或结算规则变化时仍可能需要适配。
 - 如果 Steam 出现云同步冲突，请先核对本地和云端的时间。详细操作见[备份与恢复说明](docs/使用说明.md)。
 
 ## 从源码构建
@@ -57,11 +58,12 @@
 在安装了 .NET 8 SDK 的 Windows 电脑上，从仓库根目录执行以下命令。
 
 ```powershell
-dotnet publish src -c Release -o release
+dotnet publish src -c Release -o release/v2.1.0
+dotnet run --project tests -c Release
 dotnet run --project tests -c Release -- "D:\Saves\GameData.sav"
 ```
 
-构建输出为 `release\酒鬼女神助手.exe`。测试时将示例路径替换为第 19 版存档路径，测试程序在临时副本中执行写入和恢复。
+构建输出为 `release\v2.1.0\酒鬼女神助手.exe`。默认测试使用合成存档，传入存档路径可额外在临时副本上验证写入和恢复。测试不会启动游戏。
 
 GitHub Releases 中 [v1.0.0 稳定版 PGST-Helper.exe](https://github.com/summersolstice1/pgst-helper/releases/download/v1.0.0/PGST-Helper.exe) 的 SHA-256 校验值为
 

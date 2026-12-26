@@ -16,12 +16,13 @@ public class DuelPanel : UserControl
     readonly TextBlock limit = Label("", Muted);
     readonly UniformGrid odds = new() { Columns = 5, Margin = new Thickness(0, 6, 0, 4) };
     readonly TextBox[] levels, drinks, revealed;
-    readonly TextBlock source = Label("未连接 · 手动模式。可在「实时修改」连接游戏。", Muted);
+    const string ManualSource = "未连接 · 手动模式。可在「实时修改」连接游戏。";
+    readonly TextBlock source = Label(ManualSource, Muted);
     readonly Button cupMode = new() { Visibility = Visibility.Collapsed, Padding = new Thickness(8,0,8,0) };
     readonly Button clear = new() { Content = "清除查验", Padding = new Thickness(10,0,10,0) };
     readonly StackPanel manual = new();
     readonly TextBlock positionHint = Label("查验后填入位置，未知留空", Muted);
-    (bool Connected, Reading Self, Reading Fam, int Turn, Cups? Board) state;
+    (bool Live, Reading Self, Reading Fam, int Turn, Cups? Board) state;
     bool manualCups, syncing;
 
     public DuelPanel()
@@ -109,11 +110,21 @@ public class DuelPanel : UserControl
         return fields;
     }
 
-    internal void Sync(bool connected, Reading self, Reading fam, int turn, Cups? board)
+    internal void Sync(bool connected, Reading self, Reading fam, int turn, Cups? board, bool supportsDuel = true)
     {
-        var next = (connected, self, fam, turn, board);
+        bool live = connected && supportsDuel;
+        if (!live)
+        {
+            source.Text = connected ? "已连接 · 此版本不支持对局同步，可手动输入" : ManualSource;
+            // 仅在退出自动同步时清空旧读数，保留手动模式下已经输入的内容。
+            if (!state.Live) return;
+            self = fam = default;
+            turn = 0;
+            board = null;
+        }
+        var next = (live, self, fam, turn, board);
         if (state == next) return;
-        bool reset = state.Connected != connected || state.Turn != turn ||
+        bool reset = state.Live != live || state.Turn != turn ||
                      state.Self.Owner != self.Owner || state.Fam.Owner != fam.Owner;
         bool refreshCups = reset || state.Board != board;
         state = next;
@@ -121,7 +132,7 @@ public class DuelPanel : UserControl
         int[] data = [self.Value, self.Threshold, fam.Value, fam.Threshold];
         for (int i = 0; i < levels.Length; i++)
         {
-            levels[i].IsReadOnly = connected;
+            levels[i].IsReadOnly = live;
             levels[i].Text = self.Owner != 0 && fam.Owner != 0 ? data[i].ToString() : "";
         }
         if (refreshCups)
@@ -135,11 +146,11 @@ public class DuelPanel : UserControl
 
     void UpdateCups()
     {
-        bool waiting = state.Connected && (state.Self.Owner == 0 || state.Fam.Owner == 0);
+        bool waiting = state.Live && (state.Self.Owner == 0 || state.Fam.Owner == 0);
         bool auto = state.Board.HasValue && !manualCups;
-        source.Text = !state.Connected ? "未连接 · 手动模式。可在「实时修改」连接游戏。"
-            : waiting ? "已连接 · 等待对局"
-            : auto ? "实时同步 · 左中右基础度数（实验）" : "双方实时同步 · 酒杯手动输入";
+        if (state.Live)
+            source.Text = waiting ? "已连接 · 等待对局"
+                : auto ? "实时同步 · 左中右基础度数（实验）" : "双方实时同步 · 酒杯手动输入";
         cupMode.Visibility = state.Board.HasValue ? Visibility.Visible : Visibility.Collapsed;
         cupMode.Content = auto ? "手动校正" : "恢复自动";
         manual.Visibility = clear.Visibility = auto || waiting ? Visibility.Collapsed : Visibility.Visible;
@@ -173,7 +184,7 @@ public class DuelPanel : UserControl
         odds.Children.Clear();
         limit.Text = tips.Text = "";
         suggestion.Foreground = Pink;
-        suggestion.Text = state.Connected ? "等待对局数据" : "请填写双方醉酒度和上限";
+        suggestion.Text = state.Live ? "等待对局数据" : "请填写双方醉酒度和上限";
         var data = new int[4];
         for (int i = 0; i < data.Length; i++)
             if (!int.TryParse(levels[i].Text, out data[i]) || data[i] < 0) return;

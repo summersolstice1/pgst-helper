@@ -19,7 +19,18 @@ static partial class Program
     [STAThread]
     static void Main(string[] args)
     {
-        if (args is ["--test-scene"]) { LiveTests.Host(); return; }
+        if (args is ["--test-scene", var mode]) { LiveTests.Host(mode == "moved"); return; }
+        if (args is ["--inspect", var exe])
+        {
+            using var stream = File.OpenRead(exe);
+            var layout = new GameLayout(stream);
+            Console.WriteLine($"Installed: {System.Diagnostics.FileVersionInfo.GetVersionInfo(exe).FileVersion}");
+            foreach (var stat in Enum.GetValues<Stat>())
+                Expect(layout.Offset(stat) > 0, $"registered {stat} field");
+            Expect(layout.SupportsCups, "board, glass placement, glass and drink fields");
+            return;
+        }
+        LiveTests.CheckMetadata();
         DuelTests.Run();
         Console.WriteLine("PASS  7 duel checks");
         var temp = Directory.CreateTempSubdirectory("PgstTests-");
