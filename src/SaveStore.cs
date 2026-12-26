@@ -94,7 +94,9 @@ public sealed class SaveStore(string file, string backups, Func<bool> running)
 
     void Replace(GameSave current, byte[] bytes, string reason)
     {
-        _ = new GameSave(bytes);
+        var next = new GameSave(bytes);
+        if (next["SaveDataVersion"] != current["SaveDataVersion"] || next.EngineMinor != current.EngineMinor)
+            throw new InvalidDataException("存档版本或引擎版本不同，已阻止跨版本覆盖。");
         if (bytes.SequenceEqual(current.Bytes)) throw new ArgumentException("内容与当前存档相同。");
         Snapshot(current, reason);
         string temp = file + "." + Guid.NewGuid().ToString("N") + ".tmp";

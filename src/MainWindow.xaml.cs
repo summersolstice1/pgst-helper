@@ -147,7 +147,7 @@ public partial class MainWindow : Window
         try
         {
             save = store.Load();
-            Status.Text = notice + $"存档版本 19     ·     最后写入  {File.GetLastWriteTime(store.FilePath):yyyy-MM-dd  HH:mm:ss}";
+            Status.Text = notice + $"存档版本 {save["SaveDataVersion"]}     ·     最后写入  {File.GetLastWriteTime(store.FilePath):yyyy-MM-dd  HH:mm:ss}";
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
         {
@@ -271,6 +271,9 @@ public partial class MainWindow : Window
                 Row(box, button)), 12));
         }
         if (!s.Exploring) Tip("探索尚未开始，暂不提供次数修改。");
+        if (s.UnavailableEdits.Count > 0)
+            Tip("暂不可修改：" + string.Join("、", s.UnavailableEdits), Gold);
+        if (s.Edits.Count == 0) return;
         Tip("上限与永久加成独立写入，游戏可能重算。输入范围为助手限制。", Gold);
         Add(Pair(Label("写入前将自动创建备份", Dim, 13),
             ActionButton("预览并保存", () => Guard(() => Write(s)), true)));

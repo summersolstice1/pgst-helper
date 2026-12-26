@@ -1,8 +1,7 @@
 using System.IO;
-using System.Text;
 using Pgst;
 
-static class Program
+static partial class Program
 {
     static void Expect(bool result, string message)
     {
@@ -26,50 +25,52 @@ static class Program
         var temp = Directory.CreateTempSubdirectory("PgstTests-");
         try
         {
-            var path = Path.Combine(temp.FullName, "GameData.sav");
-            var live = SaveStore.Local().FilePath;
-            var source = args.Length == 0 ? live : args[0];
-            File.Copy(source, path);
-            var original = File.ReadAllBytes(path);
-            bool running = false;
-            var store = new SaveStore(path, Path.Combine(temp.FullName, "Backups"), () => running);
-            var save = store.Load();
-            Console.WriteLine("Installed: " + SaveStore.GameVersion());
-            Expect(save["SaveDataVersion"] == 19 && save["Coins"] != null, "GVAS header and fields");
-            var change = save.Edits.Where(e => save[e.Key].HasValue)
-                .ToDictionary(e => e.Key, e => save[e.Key] == e.Value.Max ? e.Value.Min : e.Value.Max);
-            var backup = store.Snapshot(save, "分支一");
-            store.Apply(save, change);
-            var edited = store.Load();
-            Expect(edited["PlayerLevel"] == save["PlayerLevel"] && edited["TotalXP"] == save["TotalXP"],
-                "level and experience preserved");
-            Expect(edited.Souls.SequenceEqual(save.Souls) && edited.Notes.SequenceEqual(save.Notes)
-                && edited.ReadNotes.SequenceEqual(save.ReadNotes) && edited.Keys.SequenceEqual(save.Keys)
-                && edited.Drinks.SequenceEqual(save.Drinks), "collection map and arrays preserved");
-            Expect(edited.Exploring == save.Exploring && edited.Locations.SequenceEqual(save.Locations),
-                "nested assignments preserved");
-            Expect(change.All(e => edited[e.Key] == e.Value), $"{change.Count} values roundtrip");
-            var reverted = edited.Change(change.ToDictionary(e => e.Key, e => save[e.Key]!.Value));
-            Expect(reverted.SequenceEqual(original), "all unrelated bytes preserved");
-            Reject<IOException>(() => store.Apply(save, change), "stale save");
-            running = true;
-            Reject<IOException>(() => store.Restore(edited, backup), "running game");
-            running = false;
-            store.Restore(edited, backup);
-            Expect(File.ReadAllBytes(path).SequenceEqual(original) && Directory.GetFiles(store.Backups).Length == 3,
-                "manual snapshot, automatic backups and exact restore");
-            File.WriteAllBytes(backup, edited.Bytes);
-            Reject<InvalidDataException>(() => store.Restore(save, backup), "tampered backup");
-            Reject<ArgumentException>(() => store.Apply(save, new() { ["Coins"] = -1 }), "invalid amount");
-            Reject<InvalidDataException>(() => store.Apply(save, new() { ["PlayerLevel"] = 8 }), "read only fields");
-            Reject<Exception>(() => new GameSave(original[..^7]), "truncated group");
-            var wrong = original.ToArray();
-            int pos = Encoding.ASCII.GetString(wrong).IndexOf("SaveDataVersion\0", StringComparison.Ordinal) + 41;
-            wrong[pos]++;
-            Reject<InvalidDataException>(() => new GameSave(wrong), "unrecognized version");
+            var fixture = CheckCompatibility(temp.FullName);
+            var store = CheckSave(temp.FullName, fixture);
+            var source = args.Length > 0 ? File.ReadAllBytes(args[0]) : null;
+            if (source != null)
+                store = CheckSave(Directory.CreateDirectory(Path.Combine(temp.FullName, "Sample")).FullName, source);
             WindowTests.Run(store, Environment.GetEnvironmentVariable("PGST_TEST_RENDER"));
-            Expect(File.ReadAllBytes(source).SequenceEqual(original), "source untouched");
+            if (source != null) Expect(File.ReadAllBytes(args[0]).SequenceEqual(source), "source untouched");
         }
         finally { temp.Delete(true); }
+    }
+
+    static SaveStore CheckSave(string directory, byte[] original)
+    {
+        var path = Path.Combine(directory, "GameData.sav");
+        File.WriteAllBytes(path, original);
+        bool running = false;
+        var store = new SaveStore(path, Path.Combine(directory, "Backups"), () => running);
+        var save = store.Load();
+        Expect(save["SaveDataVersion"] is > 0, $"GVAS header, save version {save["SaveDataVersion"]}");
+        Reject<InvalidDataException>(() => store.Apply(save, new() { ["PlayerLevel"] = 8 }), "read only fields");
+        if (save.Edits.Count == 0) return store;
+        var change = save.Edits.ToDictionary(e => e.Key, e => save[e.Key] == e.Value.Max ? e.Value.Min : e.Value.Max);
+        var backup = store.Snapshot(save, "分支一");
+        store.Apply(save, change);
+        var edited = store.Load();
+        Expect(edited["PlayerLevel"] == save["PlayerLevel"] && edited["TotalXP"] == save["TotalXP"],
+            "level and experience preserved");
+        Expect(edited.Souls.SequenceEqual(save.Souls) && edited.Notes.SequenceEqual(save.Notes)
+            && edited.ReadNotes.SequenceEqual(save.ReadNotes) && edited.Keys.SequenceEqual(save.Keys)
+            && edited.Drinks.SequenceEqual(save.Drinks), "collection map and arrays preserved");
+        Expect(edited.Exploring == save.Exploring && edited.Locations.SequenceEqual(save.Locations),
+            "nested assignments preserved");
+        Expect(change.All(e => edited[e.Key] == e.Value), $"{change.Count} values roundtrip");
+        var reverted = edited.Change(change.ToDictionary(e => e.Key, e => save[e.Key]!.Value));
+        Expect(reverted.SequenceEqual(original), "all unrelated bytes preserved");
+        Reject<IOException>(() => store.Apply(save, change), "stale save");
+        running = true;
+        Reject<IOException>(() => store.Restore(edited, backup), "running game");
+        running = false;
+        store.Restore(edited, backup);
+        Expect(File.ReadAllBytes(path).SequenceEqual(original) && Directory.GetFiles(store.Backups).Length == 3,
+            "manual snapshot, automatic backups and exact restore");
+        File.WriteAllBytes(backup, edited.Bytes);
+        Reject<InvalidDataException>(() => store.Restore(save, backup), "tampered backup");
+        var (key, rule) = save.Edits.First();
+        Reject<ArgumentException>(() => store.Apply(save, new() { [key] = rule.Min - 1 }), "invalid amount");
+        return store;
     }
 }

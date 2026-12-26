@@ -20,7 +20,10 @@ public sealed class GameSave
     public List<int> Drinks { get; } = [];
     public List<Spot> Locations { get; } = [];
     public bool Exploring { get; private set; }
-    public Dictionary<string, Limit> Edits { get; } = new()
+    internal ushort EngineMinor { get; }
+    public IReadOnlyList<string> UnavailableEdits { get; }
+    public IReadOnlyDictionary<string, Limit> Edits => edits;
+    readonly Dictionary<string, Limit> edits = new()
     {
         ["Coins"] = new("硬币", 0, 999999),
         ["AlcoholMax"] = new("醉酒度上限", 1, 999),
@@ -35,7 +38,8 @@ public sealed class GameSave
         using var reader = new BinaryReader(new MemoryStream(bytes, false));
         Check(reader.ReadUInt32() == 0x53415647 && reader.ReadInt32() == 3);
         reader.BaseStream.Position = 16;
-        Check(reader.ReadUInt16() == 5 && reader.ReadUInt16() == 8);
+        Check(reader.ReadUInt16() == 5);
+        EngineMinor = reader.ReadUInt16();
         reader.BaseStream.Position += 6;
         Name(reader);
         Check(reader.ReadInt32() == 3);
@@ -44,10 +48,24 @@ public sealed class GameSave
         Check(Name(reader) == "/Script/Bacchus.BCS_SaveGame" && reader.ReadByte() == 0);
         ReadGroup(reader, "Game");
         Check(reader.ReadInt32() == 0 && reader.BaseStream.Position == bytes.Length);
-        if (this["SaveDataVersion"] != 19)
-            throw new InvalidDataException("只支持第 19 版游戏存档，已阻止写入。");
-        if (Exploring && this["MaxSearchCount"] is int max && max > 0)
-            Edits["RemainingSearchCount"] = new("剩余探索次数", 0, max);
+        Check(this["SaveDataVersion"] is > 0);
+
+        // 版本号仅标识存档。逐项核对已有字段，避免用旧版限制改写含义已变化的值。
+        var unavailable = new List<string>();
+        if (Exploring)
+        {
+            if (this["MaxSearchCount"] is int max && max > 0)
+                edits["RemainingSearchCount"] = new("剩余探索次数", 0, max);
+            else unavailable.Add("剩余探索次数（无法确认本次上限）");
+        }
+        foreach (var (key, rule) in edits.ToArray())
+        {
+            int? value = this[key];
+            if (value >= rule.Min && value <= rule.Max) continue;
+            edits.Remove(key);
+            unavailable.Add(rule.Label + (value == null ? "（缺失或类型不符）" : "（当前值超出范围）"));
+        }
+        UnavailableEdits = unavailable;
     }
 
     public byte[] Change(IReadOnlyDictionary<string, int> changes)
@@ -88,7 +106,7 @@ public sealed class GameSave
         return text[..^1];
     }
 
-    // UE 5.8 的类型标签按前序排列，每项携带直接子类型数量。
+    // 此格式的类型标签按前序排列，每项携带直接子类型数量。
     static string TypeName(BinaryReader reader)
     {
         int pending = 1;
@@ -118,8 +136,15 @@ public sealed class GameSave
             int start = (int)reader.BaseStream.Position;
             int end = checked(start + size);
             Check(end <= Bytes.Length);
-            if ((group == "Game" || (group == "Search" && key is "RemainingSearchCount" or "MaxSearchCount"))
-                && type == "IntProperty")
+            // 只接受约定路径，避免把新增的同名根字段当作 SearchState 内的探索次数。
+            bool knownInt = group switch
+            {
+                "Game" => edits.ContainsKey(key) || key is "SaveDataVersion" or "GameLevel"
+                    or "LevelWinCount" or "PlayerLevel" or "TotalXP",
+                "Search" => key is "RemainingSearchCount" or "MaxSearchCount",
+                _ => false
+            };
+            if (knownInt && type == "IntProperty")
             {
                 Check(size == 4 && flags == 0 && offsets.TryAdd(key, start));
                 reader.BaseStream.Position = end;
@@ -152,7 +177,6 @@ public sealed class GameSave
                 case ("RabbitAssignments", "MemoID", "NameProperty"): item = Name(reader); break;
                 case ("RabbitAssignments", "bFound", "BoolProperty"): found = flags == 16; break;
                 default:
-                    Check(!(group == "Game" && (Edits.ContainsKey(key) || key == "SearchState")));
                     reader.BaseStream.Position = end;
                     break;
             }
